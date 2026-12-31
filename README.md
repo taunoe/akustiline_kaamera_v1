@@ -68,3 +68,36 @@ M16	      |U13       |−10,3|−79,3|Right|SD7|
 |SD8|GP7 |
 |SCK|GP8 |
 |WS |GP9 |
+
+### PIO
+
+Üks olekumasin teeb kella ja loeb kõik 8 liini korraga, nii et kõik 16 kanalit on täpselt sünkroonis. Kaader on 64 SCK-takti: 32 vasakule ja 32 paremale mikrofonile.
+
+```assembly
+.program i2s_rx8
+.side_set 2                  ; bitt 0 = SCK, bitt 1 = WS
+.wrap_target
+    set x, 30       side 0b00
+left:
+    in pins, 8      side 0b01   ; SCK tõuseb, loe 8 liini
+    jmp x-- left    side 0b00
+    in pins, 8      side 0b01
+    set x, 30       side 0b10   ; WS vahetub langeval frondil
+right:
+    in pins, 8      side 0b11
+    jmp x-- right   side 0b10
+    in pins, 8      side 0b11
+.wrap
+```
+
+Sagedus: üks SCK-takt on kaks PIO-tsüklit. 48 kHz jaoks on SCK 3,072 MHz ja PIO-kell 6,144 MHz.
+Täisarvuline jagaja: 150 MHz süsteemikellaga tuleb jagaja murdarvuline ja kell väriseb. Sea süsteemikell 153,6 MHz peale (12 MHz × 128 / 5 / 2), siis on jagaja täpselt 25.
+Väljalugemine: autopush 32 biti kaupa ja DMA ringpuhvrisse. Kaader on 16 sõna; käivita olekumasin ja DMA koos, et sõna 0 oleks alati kaadri algus.
+
+Andmete lahtiharutamine
+Formaat: iga loetud bait sisaldab ühte bitti kõigilt 8 liinilt. Liini k bitt on baidi bitt k.
+Bittide asukoht: kummaski kaadripooles on esimene takt tühi (I2S-i ühetaktine nihe), siis tuleb 24 andmebitti, kõrgeim bitt ees.
+Töö jaotus: tuum 0 tegeleb DMA ja USB-ga, tuum 1 paneb bittidest kokku 16 kanalit 24-bitiseid sämpleid.
+
+48 kHz mikrofonis, 16 kHz välja: tuum 1 filtreerib ja jätab iga kolmanda sämpli. Kvaliteet on parem, protsessoritööd rohkem.
+
