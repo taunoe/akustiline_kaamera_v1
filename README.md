@@ -73,6 +73,8 @@ M16	      |U13       |−10,3|−79,3|Right|SD7|
 
 `acoustic_viewer/` sisaldab lihtsat GUI-d, mis loeb USB jadapordist
 mikrofonide M1–M16 PCM-andmeid ja kuvab viimase sämpli ning RMS-taseme.
+Kaamera vaates näitab see akustiliselt hinnatud kaugvälja suunda veebikaamera
+pildil; kaugust ei hinnata ning kaamera vaateväli vajab joondamiseks seadistust.
 Käivitamine ja sõltuvused on kirjeldatud kataloogi README-failis.
 
 ### PIO
