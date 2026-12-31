@@ -44,7 +44,7 @@ M9	      |U5        | 56,7| 20,7|Left |SD2|
 M10	      |U3        |−58,7| 24,2|Left |SD5|
 M11	      |U17       | 28,2|−60,3|Right|SD8|
 M12	      |U10       | 20,8| 66,3|Left |SD3|
-M13	      |U7        |−62,5|−36,2|Left |SD8|
+M13	      |U7        |−62,5|−36,2|Left |SD6|
 M14	      |U1        | 73,2|−16,1|Left |SD1|
 M15	      |U14       |−44,6| 63,4|Left |SD4|
 M16	      |U13       |−10,3|−79,3|Right|SD7|
@@ -69,6 +69,12 @@ M16	      |U13       |−10,3|−79,3|Right|SD7|
 |SCK|GP8 |
 |WS |GP9 |
 
+### Arvutirakendus
+
+`acoustic_viewer/` sisaldab lihtsat GUI-d, mis loeb USB jadapordist
+mikrofonide M1–M16 PCM-andmeid ja kuvab viimase sämpli ning RMS-taseme.
+Käivitamine ja sõltuvused on kirjeldatud kataloogi README-failis.
+
 ### PIO
 
 Üks olekumasin teeb kella ja loeb kõik 8 liini korraga, nii et kõik 16 kanalit on täpselt sünkroonis. Kaader on 64 SCK-takti: 32 vasakule ja 32 paremale mikrofonile.
@@ -78,14 +84,14 @@ M16	      |U13       |−10,3|−79,3|Right|SD7|
 .side_set 2                  ; bitt 0 = SCK, bitt 1 = WS
 .wrap_target
     set x, 30       side 0b00
-left:
+left_loop:
     in pins, 8      side 0b01   ; SCK tõuseb, loe 8 liini
-    jmp x-- left    side 0b00
+    jmp x-- left_loop side 0b00
     in pins, 8      side 0b01
     set x, 30       side 0b10   ; WS vahetub langeval frondil
-right:
+right_loop:
     in pins, 8      side 0b11
-    jmp x-- right   side 0b10
+    jmp x-- right_loop side 0b10
     in pins, 8      side 0b11
 .wrap
 ```
@@ -94,10 +100,8 @@ Sagedus: üks SCK-takt on kaks PIO-tsüklit. 48 kHz jaoks on SCK 3,072 MHz ja PI
 Täisarvuline jagaja: 150 MHz süsteemikellaga tuleb jagaja murdarvuline ja kell väriseb. Sea süsteemikell 153,6 MHz peale (12 MHz × 128 / 5 / 2), siis on jagaja täpselt 25.
 Väljalugemine: autopush 32 biti kaupa ja DMA ringpuhvrisse. Kaader on 16 sõna; käivita olekumasin ja DMA koos, et sõna 0 oleks alati kaadri algus.
 
-Andmete lahtiharutamine
-Formaat: iga loetud bait sisaldab ühte bitti kõigilt 8 liinilt. Liini k bitt on baidi bitt k.
-Bittide asukoht: kummaski kaadripooles on esimene takt tühi (I2S-i ühetaktine nihe), siis tuleb 24 andmebitti, kõrgeim bitt ees.
-Töö jaotus: tuum 0 tegeleb DMA ja USB-ga, tuum 1 paneb bittidest kokku 16 kanalit 24-bitiseid sämpleid.
-
-48 kHz mikrofonis, 16 kHz välja: tuum 1 filtreerib ja jätab iga kolmanda sämpli. Kvaliteet on parem, protsessoritööd rohkem.
+Andmete lahtiharutamine:
+- Iga loetud bait sisaldab ühte bitti kõigilt 8 liinilt; liini k bitt on baidi bitt k.
+- Kummaski kaadripooles on esimene takt tühi (I2S-i ühetaktine nihe), seejärel tuleb 24 andmebitti, kõrgeim bitt ees.
+- Püsivara võtab 48 kHz sisendist kolme järjestikuse sämpli keskmise ja saadab 16 kHz signed 16-bit PCM-i USB kaudu. Kaadrid sisaldavad `AC` markerit, järjekorranumbrit ja kanaleid M1–M16.
 
