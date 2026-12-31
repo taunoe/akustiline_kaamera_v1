@@ -4,6 +4,16 @@ A small Tkinter application that reads the RP2350 firmware's USB CDC stream,
 shows the latest signed PCM sample and RMS level for each microphone, and
 overlays the estimated sound direction on a webcam image.
 
+## venv
+
+```sh
+python3 -m venv .venv
+
+source .venv/bin/activate
+
+deactivate
+```
+
 ## Run
 
 Python 3.10 or later and Tkinter are required. From this directory:
@@ -11,8 +21,9 @@ Python 3.10 or later and Tkinter are required. From this directory:
 ```sh
 python -m venv .venv
 . .venv/bin/activate
-python -m pip install -r requirements.txt
-python main.py
+
+python3 -m pip install -r requirements.txt
+python3 main.py
 ```
 
 On Windows, activate with `.venv\Scripts\activate` instead.
@@ -31,7 +42,7 @@ calibration.
 Run the protocol tests with:
 
 ```sh
-python -m unittest
+python3 -m unittest
 ```
 
 The tests also include a synthetic plane-wave direction check.
