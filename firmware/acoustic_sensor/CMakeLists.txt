@@ -61,6 +61,7 @@ target_link_libraries(acoustic_sensor
         hardware_clocks
         hardware_dma
         hardware_pio
+        pico_multicore
         )
 
 pico_add_extra_outputs(acoustic_sensor)
