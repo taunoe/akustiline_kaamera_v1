@@ -38,6 +38,9 @@ and achieved map rate are shown below the image.
 Horizontal/vertical offsets and roll adjust the map-to-camera alignment.
 Positive horizontal offset moves the map right; positive vertical offset moves
 it up; positive roll rotates the map counter-clockwise.
+The Camera + map controls include small symbols to make each setting easier to
+identify. Use **ⓘ Hide control guide** to collapse the on-page explanations;
+the same button changes to **ⓘ Show control guide** to restore them.
 The serial baud setting is ignored by USB CDC. The viewer expects the 38-byte
 `AC` frames documented in `firmware/acoustic_sensor/README.md`.
 

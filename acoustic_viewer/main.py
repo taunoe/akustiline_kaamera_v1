@@ -496,7 +496,7 @@ class AcousticViewer:
     def _build_camera_tab(self):
         controls = tk.Frame(self.camera_tab, bg=BACKGROUND, padx=8, pady=8)
         controls.pack(fill="x")
-        tk.Label(controls, text="Webcam", fg=TEXT, bg=BACKGROUND).pack(side="left")
+        tk.Label(controls, text="◉ Webcam", fg=TEXT, bg=BACKGROUND).pack(side="left")
         tk.Spinbox(
             controls,
             from_=0,
@@ -505,7 +505,7 @@ class AcousticViewer:
             textvariable=self.camera_index,
         ).pack(side="left", padx=(5, 12))
 
-        tk.Label(controls, text="Horizontal FOV", fg=TEXT, bg=BACKGROUND).pack(side="left")
+        tk.Label(controls, text="↔ H FOV", fg=TEXT, bg=BACKGROUND).pack(side="left")
         tk.Spinbox(
             controls,
             from_=20,
@@ -513,7 +513,7 @@ class AcousticViewer:
             width=4,
             textvariable=self.horizontal_fov,
         ).pack(side="left", padx=(5, 12))
-        tk.Label(controls, text="Vertical FOV", fg=TEXT, bg=BACKGROUND).pack(side="left")
+        tk.Label(controls, text="↕ V FOV", fg=TEXT, bg=BACKGROUND).pack(side="left")
         tk.Spinbox(
             controls,
             from_=15,
@@ -521,7 +521,7 @@ class AcousticViewer:
             width=4,
             textvariable=self.vertical_fov,
         ).pack(side="left", padx=(5, 12))
-        tk.Label(controls, text="Map depth (m)", fg=TEXT, bg=BACKGROUND).pack(side="left")
+        tk.Label(controls, text="⌖ Map depth (m)", fg=TEXT, bg=BACKGROUND).pack(side="left")
         tk.Spinbox(
             controls,
             from_=0.25,
@@ -530,7 +530,7 @@ class AcousticViewer:
             width=5,
             textvariable=self.depth_m,
         ).pack(side="left", padx=(5, 12))
-        tk.Label(controls, text="Band center (Hz)", fg=TEXT, bg=BACKGROUND).pack(side="left")
+        tk.Label(controls, text="♫ Band center (Hz)", fg=TEXT, bg=BACKGROUND).pack(side="left")
         tk.Spinbox(
             controls,
             from_=500,
@@ -539,18 +539,18 @@ class AcousticViewer:
             width=6,
             textvariable=self.center_frequency_hz,
         ).pack(side="left", padx=(5, 12))
-        ttk.Button(controls, text="Restart webcam", command=self.restart_webcam).pack(
+        ttk.Button(controls, text="↻ Restart webcam", command=self.restart_webcam).pack(
             side="left"
         )
 
         calibration = tk.Frame(self.camera_tab, bg=BACKGROUND, padx=8, pady=8)
         calibration.pack(fill="x")
         for label, variable, start, end, increment, width in (
-            ("Grid %", self.grid_step_percent, 2, 10, 1, 3),
-            ("Map Hz", self.map_update_rate, 1, 10, 1, 3),
-            ("H offset deg", self.horizontal_offset, -45, 45, 1, 5),
-            ("V offset deg", self.vertical_offset, -45, 45, 1, 5),
-            ("Roll deg", self.image_rotation, -45, 45, 1, 5),
+            ("▦ Grid %", self.grid_step_percent, 2, 10, 1, 3),
+            ("⟳ Map Hz", self.map_update_rate, 1, 10, 1, 3),
+            ("↔ H offset deg", self.horizontal_offset, -45, 45, 1, 5),
+            ("↕ V offset deg", self.vertical_offset, -45, 45, 1, 5),
+            ("⤾ Roll deg", self.image_rotation, -45, 45, 1, 5),
         ):
             tk.Label(calibration, text=label, fg=TEXT, bg=BACKGROUND).pack(side="left")
             tk.Spinbox(
@@ -583,6 +583,15 @@ class AcousticViewer:
         self.camera_view.pack(fill="both", expand=True, padx=8, pady=(4, 8))
 
     def _build_parameter_help(self):
+        guide_controls = tk.Frame(self.camera_tab, bg=BACKGROUND)
+        guide_controls.pack(fill="x", padx=8, pady=(0, 4))
+        self.guide_toggle_button = ttk.Button(
+            guide_controls,
+            text="ⓘ Hide control guide",
+            command=self._toggle_parameter_help,
+        )
+        self.guide_toggle_button.pack(side="right")
+
         guide = tk.LabelFrame(
             self.camera_tab,
             text="Control guide",
@@ -592,6 +601,7 @@ class AcousticViewer:
             pady=6,
         )
         guide.pack(fill="x", padx=8, pady=(0, 6))
+        self.parameter_guide = guide
         for column in range(3):
             guide.columnconfigure(column, weight=1, uniform="help")
 
@@ -664,6 +674,14 @@ class AcousticViewer:
                 anchor="nw",
                 wraplength=310,
             ).pack(fill="x")
+
+    def _toggle_parameter_help(self):
+        if self.parameter_guide.winfo_manager():
+            self.parameter_guide.pack_forget()
+            self.guide_toggle_button.configure(text="ⓘ Show control guide")
+        else:
+            self.parameter_guide.pack(fill="x", padx=8, pady=(0, 6))
+            self.guide_toggle_button.configure(text="ⓘ Hide control guide")
 
     def refresh_ports(self):
         current = self.port_name.get()
