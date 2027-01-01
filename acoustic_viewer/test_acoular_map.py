@@ -1,6 +1,7 @@
 import unittest
 
 from acoular_map import (
+    AcoularMapProcessor,
     DEFAULT_MAP_SETTINGS,
     MICROPHONE_POSITIONS_MM,
     SAMPLE_RATE,
@@ -53,6 +54,19 @@ class AcoularMapTests(unittest.TestCase):
 
         self.assertLess(abs(peak_x - source_position[0]), 0.12)
         self.assertLess(abs(peak_y - source_position[1]), 0.12)
+
+    def test_processor_reuses_steering_for_frequency_only_changes(self):
+        samples = point_source_samples(np.array((0.10, -0.05, -1.0)))
+        processor = AcoularMapProcessor()
+        processor.process(samples, DEFAULT_MAP_SETTINGS)
+        steering = processor._steering
+
+        processor.process(
+            samples,
+            DEFAULT_MAP_SETTINGS._replace(center_frequency_hz=2500),
+        )
+
+        self.assertIs(processor._steering, steering)
 
 
 if __name__ == "__main__":

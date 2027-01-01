@@ -32,7 +32,12 @@ map** tab to see the webcam overlay. Camera index 0 and horizontal/vertical
 fields of view are initial guesses; change them to match the attached webcam.
 The map depth defaults to 1 m and is a fixed analysis plane, not a measured
 source distance. The band-center control selects a one-third-octave Acoular
-beamforming band.
+beamforming band. Grid percentage trades spatial detail for processing time;
+the update-rate control sets the target map refresh frequency. Processing time
+and achieved map rate are shown below the image.
+Horizontal/vertical offsets and roll adjust the map-to-camera alignment.
+Positive horizontal offset moves the map right; positive vertical offset moves
+it up; positive roll rotates the map counter-clockwise.
 The serial baud setting is ignored by USB CDC. The viewer expects the 38-byte
 `AC` frames documented in `firmware/acoustic_sensor/README.md`.
 
@@ -41,7 +46,8 @@ The overlay uses Acoular's frequency-domain delay-and-sum beamformer with the
 map is projected across the configured camera field of view at the selected
 depth. It is relative acoustic intensity, not calibrated sound pressure or
 absolute source range. Accurate alignment requires the camera and array axes
-to be aligned and the camera FOV values to be calibrated.
+to be calibrated. A stale-map indicator appears when incoming audio or map
+processing stops; temporal smoothing reduces flicker between updates.
 
 Run the tests with:
 
