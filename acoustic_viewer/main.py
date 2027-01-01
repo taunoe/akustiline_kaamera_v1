@@ -6,6 +6,13 @@ import time
 import tkinter as tk
 from tkinter import ttk
 
+from acoular_map import (
+    AcoularMapProcessor,
+    DEFAULT_MAP_SETTINGS,
+    WINDOW_SIZE,
+    MapSettings,
+)
+
 import cv2
 import numpy as np
 import serial
@@ -13,12 +20,6 @@ from PIL import Image, ImageTk
 from serial.tools import list_ports
 from traits.api import TraitError
 
-from acoular_map import (
-    AcoularMapProcessor,
-    DEFAULT_MAP_SETTINGS,
-    WINDOW_SIZE,
-    MapSettings,
-)
 from protocol import FrameDecoder, SAMPLE_COUNT
 
 
@@ -487,7 +488,7 @@ class AcousticViewer:
             side="left"
         )
 
-        calibration = tk.Frame(self.camera_tab, bg=BACKGROUND, padx=8, pady=(0, 8))
+        calibration = tk.Frame(self.camera_tab, bg=BACKGROUND, padx=8, pady=8)
         calibration.pack(fill="x")
         for label, variable, start, end, increment, width in (
             ("Grid %", self.grid_step_percent, 2, 10, 1, 3),
