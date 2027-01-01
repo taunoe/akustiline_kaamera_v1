@@ -41,6 +41,24 @@ it up; positive roll rotates the map counter-clockwise.
 The serial baud setting is ignored by USB CDC. The viewer expects the 38-byte
 `AC` frames documented in `firmware/acoustic_sensor/README.md`.
 
+### Camera + map controls
+
+- **Webcam** selects the camera device index. Press **Restart webcam** after
+  changing it; index 0 is usually the default camera.
+- **Horizontal / vertical FOV** should match the camera lens. Incorrect values
+  distort the position and shape of the projected map.
+- **Map depth** selects an assumed analysis plane in meters. It is not a
+  measured distance; start with an estimate of how far away the source is.
+- **Band center** selects the center of the one-third-octave frequency band.
+  Try a frequency range where the sound is strongest.
+- **Grid %** controls spatial resolution. Lower values show more detail but
+  take longer to calculate; raise it if processing cannot keep up.
+- **Map Hz** is the target refresh rate. Actual map rate and calculation
+  duration are displayed under the camera image.
+- **H / V offset** align the array's map with the camera: positive H moves
+  right, positive V moves up.
+- **Roll** rotates the map; positive values rotate counter-clockwise.
+
 The overlay uses Acoular's frequency-domain delay-and-sum beamformer with the
 16 microphone positions and the latest 1024 synchronized samples. The resulting
 map is projected across the configured camera field of view at the selected

@@ -507,6 +507,8 @@ class AcousticViewer:
                 textvariable=variable,
             ).pack(side="left", padx=(5, 12))
 
+        self._build_parameter_help()
+
         tk.Label(
             self.camera_tab,
             textvariable=self.camera_status,
@@ -524,6 +526,89 @@ class AcousticViewer:
             height=28,
         )
         self.camera_view.pack(fill="both", expand=True, padx=8, pady=(4, 8))
+
+    def _build_parameter_help(self):
+        guide = tk.LabelFrame(
+            self.camera_tab,
+            text="Control guide",
+            fg=TEXT,
+            bg=BACKGROUND,
+            padx=8,
+            pady=6,
+        )
+        guide.pack(fill="x", padx=8, pady=(0, 6))
+        for column in range(3):
+            guide.columnconfigure(column, weight=1, uniform="help")
+
+        tk.Label(
+            guide,
+            text="Connect the sensor with the button at the top. Settings update the map live; restart the webcam only after changing its index.",
+            fg=MUTED,
+            bg=BACKGROUND,
+            anchor="w",
+            justify="left",
+            wraplength=1000,
+        ).grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, 5))
+
+        help_items = (
+            (
+                "Webcam",
+                "Camera device number (0 is usually the built-in/default camera). Choose another number if needed, then press Restart webcam.",
+            ),
+            (
+                "Horizontal / vertical FOV",
+                "The camera lens view in degrees. Set these to the webcam's actual field of view; wrong values stretch or misplace the heatmap.",
+            ),
+            (
+                "Map depth",
+                "Assumed distance plane in meters, not a measured source distance. It controls the map's physical width and height; begin near the sound source.",
+            ),
+            (
+                "Band center",
+                "Center frequency in Hz for the one-third-octave beamforming band. Choose a band where the sound is strong; higher bands can form narrower peaks.",
+            ),
+            (
+                "Grid %",
+                "Map grid spacing as a percentage of depth. Smaller values give more spatial detail but take longer; increase it if map processing is slow.",
+            ),
+            (
+                "Map Hz",
+                "Target map refreshes per second. Processing may be slower than this target; compare the measured map rate and duration shown under the image.",
+            ),
+            (
+                "H / V offset",
+                "Alignment adjustment in degrees: positive H moves the map right, positive V moves it up. Adjust until the sound peak lines up with its visible source.",
+            ),
+            (
+                "Roll",
+                "Rotates the acoustic map relative to the camera. Positive values turn it counter-clockwise; use this if the camera and sensor are tilted relative to each other.",
+            ),
+            (
+                "Restart webcam",
+                "Releases and reopens the selected camera device. Use after changing Webcam; it does not reset FOV or map-alignment settings.",
+            ),
+        )
+        for index, (title, description) in enumerate(help_items):
+            row, column = divmod(index, 3)
+            cell = tk.Frame(guide, bg=PANEL, padx=7, pady=4)
+            cell.grid(row=row + 1, column=column, sticky="nsew", padx=3, pady=3)
+            tk.Label(
+                cell,
+                text=title,
+                fg=TEXT,
+                bg=PANEL,
+                font=("TkDefaultFont", 9, "bold"),
+                anchor="w",
+            ).pack(fill="x")
+            tk.Label(
+                cell,
+                text=description,
+                fg=MUTED,
+                bg=PANEL,
+                justify="left",
+                anchor="nw",
+                wraplength=310,
+            ).pack(fill="x")
 
     def refresh_ports(self):
         current = self.port_name.get()
