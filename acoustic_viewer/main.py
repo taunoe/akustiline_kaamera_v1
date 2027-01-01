@@ -29,6 +29,8 @@ TEXT = "#e7eef4"
 MUTED = "#91a3b0"
 ACCENT = "#43c6ac"
 BAR_BACKGROUND = "#31434f"
+HISTORY_SAMPLE_INTERVAL = 160
+HISTORY_POINT_COUNT = 200
 
 
 class SerialReader:
@@ -42,6 +44,9 @@ class SerialReader:
         self._sequence = None
         self._samples = (0,) * SAMPLE_COUNT
         self._levels = (0,) * SAMPLE_COUNT
+        self._waveform_history = [
+            deque(maxlen=HISTORY_POINT_COUNT) for _ in range(SAMPLE_COUNT)
+        ]
         self._received_frames = 0
         self._dropped_frames = 0
         self._audio_window = deque(maxlen=WINDOW_SIZE)
@@ -69,6 +74,7 @@ class SerialReader:
                 self._received_frames,
                 self._dropped_frames,
                 self._last_frame_time,
+                tuple(tuple(history) for history in self._waveform_history),
             )
 
     def audio_window(self):
@@ -109,6 +115,11 @@ class SerialReader:
                             self._dropped_frames = decoder.dropped_frames
                             self._audio_window.append(samples)
                             self._last_frame_time = time.monotonic()
+                            if sequence % HISTORY_SAMPLE_INTERVAL == 0:
+                                for history, sample in zip(
+                                    self._waveform_history, samples
+                                ):
+                                    history.append(sample)
                             if levels is not None:
                                 self._levels = levels
         except (serial.SerialException, OSError) as error:
@@ -309,23 +320,67 @@ class ChannelMeter:
 
         self.canvas = tk.Canvas(
             self.frame,
-            height=22,
+            height=64,
             bg=PANEL,
             highlightthickness=0,
         )
         self.canvas.pack(fill="x", pady=(8, 0))
 
-    def update(self, sample, rms):
+    def update(self, sample, rms, history):
         self.value.configure(text=f"{sample:+6d}")
         self.canvas.delete("all")
         width = max(self.canvas.winfo_width(), 120)
+        center_y = 27
+        graph_top = 11
+        graph_bottom = 43
+        self.canvas.create_text(
+            4, 1, text="~2 s", anchor="nw", fill=MUTED, font=("TkDefaultFont", 7)
+        )
+        self.canvas.create_text(
+            width - 4,
+            1,
+            text="now",
+            anchor="ne",
+            fill=MUTED,
+            font=("TkDefaultFont", 7),
+        )
+        self.canvas.create_line(
+            4, graph_top, width - 4, graph_top, fill="#263946"
+        )
+        self.canvas.create_line(
+            4, center_y, width - 4, center_y, fill="#425663"
+        )
+        self.canvas.create_line(
+            4, graph_bottom, width - 4, graph_bottom, fill="#263946"
+        )
+        coordinates = waveform_coordinates(history, width, graph_top, graph_bottom)
+        if len(coordinates) >= 4:
+            self.canvas.create_line(
+                *coordinates,
+                fill=ACCENT,
+                width=1.5,
+                smooth=False,
+            )
+
+        meter_top = 51
+        meter_bottom = 60
         self.canvas.create_rectangle(
-            0, 2, width, 20, fill=BAR_BACKGROUND, outline=BAR_BACKGROUND
+            0,
+            meter_top,
+            width,
+            meter_bottom,
+            fill=BAR_BACKGROUND,
+            outline=BAR_BACKGROUND,
         )
         level_width = round(width * min(rms / 32768.0, 1.0))
         if level_width:
             self.canvas.create_rectangle(
-                0, 2, level_width, 20, fill=ACCENT, outline=ACCENT
+                0,
+                meter_top,
+                level_width,
+                meter_bottom,
+                fill=ACCENT,
+                outline=ACCENT,
             )
 
 
@@ -741,6 +796,7 @@ class AcousticViewer:
                 received,
                 dropped,
                 last_frame_time,
+                waveform_history,
             ) = self.reader.snapshot()
 
             if connected:
@@ -762,8 +818,13 @@ class AcousticViewer:
                 self.reader = None
 
             if sequence is not None:
-                for meter, sample, rms in zip(self.meters, samples, levels):
-                    meter.update(sample, rms)
+                for meter, sample, rms, history in zip(
+                    self.meters,
+                    samples,
+                    levels,
+                    waveform_history,
+                ):
+                    meter.update(sample, rms, history)
                 self.info.set(
                     f"Frame {sequence}   ·   Received {received:,}   ·   "
                     f"Missing {dropped:,}"
@@ -889,6 +950,24 @@ class AcousticViewer:
             self.webcam.stop()
             self.webcam.join(0.5)
         self.root.destroy()
+
+
+def waveform_coordinates(samples, width, graph_top, graph_bottom):
+    if not samples:
+        return ()
+
+    left = 4
+    right = max(width - 4, left + 1)
+    span = right - left
+    intervals = max(HISTORY_POINT_COUNT - 1, len(samples) - 1, 1)
+    center = (graph_top + graph_bottom) / 2.0
+    amplitude = (graph_bottom - graph_top) / 2.0
+    coordinates = []
+    for index, sample in enumerate(samples):
+        x = right - (len(samples) - 1 - index) * span / intervals
+        y = center - max(-32768, min(32767, sample)) * amplitude / 32768.0
+        coordinates.extend((x, y))
+    return tuple(coordinates)
 
 
 def apply_acoustic_overlay(frame, levels_db, settings=DEFAULT_MAP_SETTINGS):
