@@ -1,23 +1,24 @@
 from collections import deque
+from functools import lru_cache
 import math
 import threading
 import time
 import tkinter as tk
 from tkinter import ttk
 
-from acoular_map import (
-    DEFAULT_MAP_SETTINGS,
-    WINDOW_SIZE,
-    MapSettings,
-    compute_map,
-)
-
 import cv2
 import numpy as np
 import serial
 from PIL import Image, ImageTk
 from serial.tools import list_ports
+from traits.api import TraitError
 
+from acoular_map import (
+    AcoularMapProcessor,
+    DEFAULT_MAP_SETTINGS,
+    WINDOW_SIZE,
+    MapSettings,
+)
 from protocol import FrameDecoder, SAMPLE_COUNT
 
 
@@ -52,6 +53,9 @@ class SerialReader:
     def stop(self):
         self._stop_event.set()
 
+    def join(self, timeout=None):
+        self._thread.join(timeout)
+
     def snapshot(self):
         with self._lock:
             return (
@@ -63,6 +67,7 @@ class SerialReader:
                 self._levels,
                 self._received_frames,
                 self._dropped_frames,
+                self._last_frame_time,
             )
 
     def audio_window(self):
@@ -121,9 +126,13 @@ class AcoularMapWorker:
         self._settings = settings
         self._stop_event = threading.Event()
         self._lock = threading.Lock()
+        self._processor = AcoularMapProcessor()
         self._map = None
         self._map_settings = settings
         self._error = ""
+        self._map_duration = 0.0
+        self._map_updated_at = 0.0
+        self._map_rate_hz = 0.0
         self._thread = threading.Thread(target=self._run, daemon=True)
 
     def update_settings(self, settings):
@@ -136,14 +145,25 @@ class AcoularMapWorker:
     def stop(self):
         self._stop_event.set()
 
+    def join(self, timeout=None):
+        self._thread.join(timeout)
+
     def snapshot(self):
         with self._lock:
-            return self._map, self._map_settings, self._error
+            return (
+                self._map,
+                self._map_settings,
+                self._error,
+                self._map_duration,
+                self._map_updated_at,
+                self._map_rate_hz,
+            )
 
     def _run(self):
         last_sequence = None
-        last_settings = None
+        last_beamforming_settings = None
         while not self._stop_event.is_set():
+            iteration_started = time.monotonic()
             samples, sequence, last_frame_time = self.reader.audio_window()
             with self._lock:
                 settings = self._settings
@@ -152,18 +172,24 @@ class AcoularMapWorker:
                 with self._lock:
                     self._map = None
                     self._error = ""
+                    self._map_updated_at = 0.0
                 last_sequence = None
-                last_settings = settings
             elif (
                 len(samples) >= WINDOW_SIZE
-                and (sequence != last_sequence or settings != last_settings)
+                and (
+                    sequence != last_sequence
+                    or _beamforming_settings(settings) != last_beamforming_settings
+                )
             ):
                 try:
-                    result = compute_map(samples, settings)
+                    start_time = time.monotonic()
+                    result = self._processor.process(samples, settings)
+                    completed_at = time.monotonic()
                 except (
                     ImportError,
                     OSError,
                     RuntimeError,
+                    TraitError,
                     TypeError,
                     ValueError,
                     FloatingPointError,
@@ -172,12 +198,27 @@ class AcoularMapWorker:
                         self._error = str(error)
                     return
                 with self._lock:
-                    self._map = result
+                    if result is None:
+                        self._map = None
+                        self._map_updated_at = 0.0
+                        self._map_rate_hz = 0.0
+                    elif self._map is None or self._map.shape != result.shape:
+                        self._map = result
+                    else:
+                        self._map = 0.65 * self._map + 0.35 * result
+                    if result is not None:
+                        if self._map_updated_at > 0.0 and completed_at > self._map_updated_at:
+                            self._map_rate_hz = 1.0 / (completed_at - self._map_updated_at)
+                        self._map_updated_at = completed_at
                     self._map_settings = settings
                     self._error = ""
+                    self._map_duration = completed_at - start_time
                 last_sequence = sequence
-                last_settings = settings
-            self._stop_event.wait(0.25)
+                last_beamforming_settings = _beamforming_settings(settings)
+            remaining = 1.0 / settings.update_rate_hz - (
+                time.monotonic() - iteration_started
+            )
+            self._stop_event.wait(max(0.0, remaining))
 
 
 class WebcamCapture:
@@ -193,6 +234,13 @@ class WebcamCapture:
 
     def stop(self):
         self._stop_event.set()
+
+    def join(self, timeout=None):
+        self._thread.join(timeout)
+
+    @property
+    def is_alive(self):
+        return self._thread.is_alive()
 
     def snapshot(self):
         with self._lock:
@@ -300,11 +348,17 @@ class AcousticViewer:
         self.center_frequency_hz = tk.IntVar(
             value=DEFAULT_MAP_SETTINGS.center_frequency_hz
         )
+        self.grid_step_percent = tk.IntVar(value=4)
+        self.map_update_rate = tk.IntVar(value=4)
+        self.horizontal_offset = tk.DoubleVar(value=0.0)
+        self.vertical_offset = tk.DoubleVar(value=0.0)
+        self.image_rotation = tk.DoubleVar(value=0.0)
         self.status = tk.StringVar(value="Disconnected")
         self.info = tk.StringVar(value="No samples received")
         self.camera_status = tk.StringVar(value="Starting webcam...")
         self.meters = []
         self.camera_photo = None
+        self._webcam_restart_id = 0
 
         self._build_ui()
         self.refresh_ports()
@@ -433,6 +487,25 @@ class AcousticViewer:
             side="left"
         )
 
+        calibration = tk.Frame(self.camera_tab, bg=BACKGROUND, padx=8, pady=(0, 8))
+        calibration.pack(fill="x")
+        for label, variable, start, end, increment, width in (
+            ("Grid %", self.grid_step_percent, 2, 10, 1, 3),
+            ("Map Hz", self.map_update_rate, 1, 10, 1, 3),
+            ("H offset deg", self.horizontal_offset, -45, 45, 1, 5),
+            ("V offset deg", self.vertical_offset, -45, 45, 1, 5),
+            ("Roll deg", self.image_rotation, -45, 45, 1, 5),
+        ):
+            tk.Label(calibration, text=label, fg=TEXT, bg=BACKGROUND).pack(side="left")
+            tk.Spinbox(
+                calibration,
+                from_=start,
+                to=end,
+                increment=increment,
+                width=width,
+                textvariable=variable,
+            ).pack(side="left", padx=(5, 12))
+
         tk.Label(
             self.camera_tab,
             textvariable=self.camera_status,
@@ -494,6 +567,11 @@ class AcousticViewer:
             vertical_fov = self.vertical_fov.get()
             depth = self.depth_m.get()
             frequency = self.center_frequency_hz.get()
+            grid_step = self.grid_step_percent.get()
+            update_rate = self.map_update_rate.get()
+            horizontal_offset = self.horizontal_offset.get()
+            vertical_offset = self.vertical_offset.get()
+            rotation = self.image_rotation.get()
         except tk.TclError:
             return None
 
@@ -502,9 +580,24 @@ class AcousticViewer:
             or not 15 <= vertical_fov <= 120
             or not 0.25 <= depth <= 5.0
             or not 500 <= frequency <= 7000
+            or not 2 <= grid_step <= 10
+            or not 1 <= update_rate <= 10
+            or not -45 <= horizontal_offset <= 45
+            or not -45 <= vertical_offset <= 45
+            or not -45 <= rotation <= 45
         ):
             return None
-        return MapSettings(horizontal_fov, vertical_fov, depth, frequency)
+        return MapSettings(
+            horizontal_fov,
+            vertical_fov,
+            depth,
+            frequency,
+            grid_step / 100.0,
+            update_rate,
+            horizontal_offset,
+            vertical_offset,
+            rotation,
+        )
 
     def restart_webcam(self):
         try:
@@ -513,17 +606,39 @@ class AcousticViewer:
             self.camera_status.set("Camera index must be an integer")
             return
 
-        if self._current_map_settings() is None:
-            self.camera_status.set(
-                "Map settings must be H: 20-150, V: 15-120 deg, "
-                "depth: 0.25-5 m, frequency: 500-7000 Hz"
-            )
-            return
-
+        self._webcam_restart_id += 1
+        restart_id = self._webcam_restart_id
         if self.webcam is not None:
             self.webcam.stop()
-        self.camera_status.set(f"Opening webcam {camera_index}...")
-        self.root.after(500, lambda: self._open_webcam(camera_index))
+            self.camera_status.set(f"Stopping webcam before opening {camera_index}...")
+            self._wait_for_webcam_stop(
+                camera_index,
+                time.monotonic() + 2.0,
+                restart_id,
+            )
+            return
+        self._open_webcam(camera_index)
+
+    def _wait_for_webcam_stop(self, camera_index, deadline, restart_id):
+        if restart_id != self._webcam_restart_id:
+            return
+        if self.webcam is None or not self.webcam.is_alive:
+            if self.webcam is not None:
+                self.webcam.join(0)
+            self._open_webcam(camera_index)
+        elif time.monotonic() >= deadline:
+            self.camera_status.set(
+                "The old webcam thread is still stopping; restart was cancelled"
+            )
+        else:
+            self.root.after(
+                50,
+                lambda: self._wait_for_webcam_stop(
+                    camera_index,
+                    deadline,
+                    restart_id,
+                ),
+            )
 
     def _open_webcam(self, camera_index):
         self.webcam = WebcamCapture(camera_index)
@@ -539,10 +654,13 @@ class AcousticViewer:
                 levels,
                 received,
                 dropped,
+                last_frame_time,
             ) = self.reader.snapshot()
 
             if connected:
-                self.status.set(f"Connected: {self.reader.port_name}")
+                age = time.monotonic() - last_frame_time if last_frame_time else 0.0
+                suffix = " · no recent audio" if age >= 0.5 else ""
+                self.status.set(f"Connected: {self.reader.port_name}{suffix}")
                 self.connect_button.configure(text="Disconnect", state="normal")
             elif active:
                 self.status.set(f"Connecting to {self.reader.port_name}...")
@@ -552,7 +670,9 @@ class AcousticViewer:
                 self.connect_button.configure(text="Connect", state="normal")
                 if self.mapper is not None:
                     self.mapper.stop()
+                    self.mapper.join(0.2)
                     self.mapper = None
+                self.reader.join(0.2)
                 self.reader = None
 
             if sequence is not None:
@@ -589,17 +709,30 @@ class AcousticViewer:
             message = "Connect the sensor to calculate an Acoular map"
             levels = None
         else:
-            levels, map_settings, error = self.mapper.snapshot()
+            (
+                levels,
+                map_settings,
+                error,
+                map_duration,
+                map_updated_at,
+                map_rate_hz,
+            ) = self.mapper.snapshot()
+            requested_settings = settings
             if error:
                 message = f"Acoular error: {error}"
                 levels = None
             elif levels is None:
-                message = "Waiting for acoustic samples..."
+                message = "No current map: waiting for signal or samples..."
             else:
-                settings = map_settings
+                settings = map_settings._replace(
+                    update_rate_hz=requested_settings.update_rate_hz,
+                    horizontal_offset_degrees=requested_settings.horizontal_offset_degrees,
+                    vertical_offset_degrees=requested_settings.vertical_offset_degrees,
+                    rotation_degrees=requested_settings.rotation_degrees,
+                )
 
         if levels is not None:
-            frame, peak_index = apply_acoustic_overlay(frame, levels)
+            frame, peak_index = apply_acoustic_overlay(frame, levels, settings)
             x_index, y_index = peak_index
             x_extent = settings.depth_m * math.tan(
                 math.radians(settings.horizontal_fov_degrees / 2.0)
@@ -612,8 +745,10 @@ class AcousticViewer:
             message = (
                 f"Acoular 1/3-octave {settings.center_frequency_hz} Hz, "
                 f"plane {settings.depth_m:.2f} m, peak x={peak_x:+.2f} "
-                f"y={peak_y:+.2f} m"
+                f"y={peak_y:+.2f} m · {map_duration * 1000:.0f} ms"
             )
+            if map_rate_hz > 0.0:
+                message += f" · {map_rate_hz:.1f} maps/s"
             cv2.putText(
                 frame,
                 f"{settings.center_frequency_hz} Hz / {settings.depth_m:.2f} m",
@@ -624,6 +759,19 @@ class AcousticViewer:
                 2,
                 cv2.LINE_AA,
             )
+            age = max(0.0, time.monotonic() - map_updated_at)
+            if age > max(0.5, 2.0 / settings.update_rate_hz):
+                message = f"Stale map ({age:.1f}s) · {message}"
+                cv2.putText(
+                    frame,
+                    "STALE",
+                    (14, 58),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.7,
+                    (0, 0, 255),
+                    2,
+                    cv2.LINE_AA,
+                )
         else:
             cv2.putText(
                 frame,
@@ -638,20 +786,26 @@ class AcousticViewer:
         self.camera_status.set(message)
 
         image = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+        target_width = max(self.camera_view.winfo_width() - 8, 320)
+        target_height = max(self.camera_view.winfo_height() - 8, 240)
+        image.thumbnail((target_width, target_height), Image.Resampling.LANCZOS)
         self.camera_photo = ImageTk.PhotoImage(image=image)
         self.camera_view.configure(image=self.camera_photo, text="")
 
     def close(self):
         if self.reader is not None:
             self.reader.stop()
+            self.reader.join(0.5)
         if self.mapper is not None:
             self.mapper.stop()
+            self.mapper.join(0.5)
         if self.webcam is not None:
             self.webcam.stop()
+            self.webcam.join(0.5)
         self.root.destroy()
 
 
-def apply_acoustic_overlay(frame, levels_db):
+def apply_acoustic_overlay(frame, levels_db, settings=DEFAULT_MAP_SETTINGS):
     levels = np.asarray(levels_db, dtype=np.float64)
     if levels.ndim != 2 or min(levels.shape) < 2:
         return frame, (0, 0)
@@ -664,10 +818,32 @@ def apply_acoustic_overlay(frame, levels_db):
     normalized = np.clip((levels - (peak - 15.0)) / 15.0, 0.0, 1.0)
     normalized = np.where(finite, normalized, 0.0)
     height, width = frame.shape[:2]
-    image_map = cv2.resize(
-        np.flipud(normalized.T).astype(np.float32),
-        (width, height),
+    projection_settings = (
+        settings.horizontal_fov_degrees,
+        settings.vertical_fov_degrees,
+        settings.depth_m,
+        settings.horizontal_offset_degrees,
+        settings.vertical_offset_degrees,
+        settings.rotation_degrees,
+    )
+    map_x, map_y = _projection_maps(width, height, levels.shape, projection_settings)
+    rotation = math.radians(settings.rotation_degrees)
+    cosine = math.cos(rotation)
+    sine = math.sin(rotation)
+    x_extent = settings.depth_m * math.tan(
+        math.radians(settings.horizontal_fov_degrees / 2.0)
+    )
+    y_extent = settings.depth_m * math.tan(
+        math.radians(settings.vertical_fov_degrees / 2.0)
+    )
+    source_map = np.flipud(normalized.T).astype(np.float32)
+    image_map = cv2.remap(
+        source_map,
+        map_x,
+        map_y,
         interpolation=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=0.0,
     )
     heatmap = cv2.applyColorMap(np.uint8(image_map * 255.0), cv2.COLORMAP_TURBO)
     alpha = (image_map * 0.55)[:, :, np.newaxis]
@@ -677,21 +853,88 @@ def apply_acoustic_overlay(frame, levels_db):
     ).astype(np.uint8)
     image = np.where((image_map > 0.03)[:, :, np.newaxis], blended, frame)
 
-    point = (
-        round(peak_x * (width - 1) / (levels.shape[0] - 1)),
-        round((levels.shape[1] - 1 - peak_y) * (height - 1) / (levels.shape[1] - 1)),
+    array_angle_x = math.atan(
+        (-x_extent + 2.0 * x_extent * peak_x / (levels.shape[0] - 1))
+        / settings.depth_m
     )
-    cv2.circle(image, point, 12, (0, 255, 255), 2, cv2.LINE_AA)
-    cv2.drawMarker(
-        image,
-        point,
-        (0, 255, 255),
-        cv2.MARKER_CROSS,
-        24,
-        2,
-        cv2.LINE_AA,
+    array_angle_y = math.atan(
+        (-y_extent + 2.0 * y_extent * peak_y / (levels.shape[1] - 1))
+        / settings.depth_m
     )
+    camera_angle_x = (
+        cosine * array_angle_x
+        - sine * array_angle_y
+        + math.radians(settings.horizontal_offset_degrees)
+    )
+    camera_angle_y = (
+        sine * array_angle_x
+        + cosine * array_angle_y
+        + math.radians(settings.vertical_offset_degrees)
+    )
+    pixel_x = (
+        math.tan(camera_angle_x)
+        / math.tan(math.radians(settings.horizontal_fov_degrees / 2.0))
+        + 1.0
+    ) * (width - 1) / 2.0
+    pixel_y = (
+        1.0
+        - math.tan(camera_angle_y)
+        / math.tan(math.radians(settings.vertical_fov_degrees / 2.0))
+    ) * (height - 1) / 2.0
+    if 0 <= pixel_x < width and 0 <= pixel_y < height:
+        point = (round(pixel_x), round(pixel_y))
+        cv2.circle(image, point, 12, (0, 255, 255), 2, cv2.LINE_AA)
+        cv2.drawMarker(
+            image,
+            point,
+            (0, 255, 255),
+            cv2.MARKER_CROSS,
+            24,
+            2,
+            cv2.LINE_AA,
+        )
     return image, (peak_x, peak_y)
+
+
+@lru_cache(maxsize=16)
+def _projection_maps(width, height, map_shape, settings):
+    x_count, y_count = map_shape
+    horizontal_fov, vertical_fov, depth, horizontal_offset, vertical_offset, roll = (
+        settings
+    )
+    camera_x = np.arctan(
+        (2.0 * np.arange(width, dtype=np.float32) / max(width - 1, 1) - 1.0)
+        * math.tan(math.radians(horizontal_fov / 2.0))
+    )
+    camera_y = np.arctan(
+        (1.0 - 2.0 * np.arange(height, dtype=np.float32) / max(height - 1, 1))
+        * math.tan(math.radians(vertical_fov / 2.0))
+    )
+    camera_x_grid, camera_y_grid = np.meshgrid(camera_x, camera_y)
+    camera_x_grid -= math.radians(horizontal_offset)
+    camera_y_grid -= math.radians(vertical_offset)
+    rotation = math.radians(roll)
+    cosine = math.cos(rotation)
+    sine = math.sin(rotation)
+    array_x = cosine * camera_x_grid + sine * camera_y_grid
+    array_y = -sine * camera_x_grid + cosine * camera_y_grid
+    x_extent = depth * math.tan(math.radians(horizontal_fov / 2.0))
+    y_extent = depth * math.tan(math.radians(vertical_fov / 2.0))
+    physical_x = depth * np.tan(array_x)
+    physical_y = depth * np.tan(array_y)
+    map_x = (physical_x + x_extent) * (x_count - 1) / (2.0 * x_extent)
+    map_y = (y_extent - physical_y) * (y_count - 1) / (2.0 * y_extent)
+    return map_x.astype(np.float32), map_y.astype(np.float32)
+
+
+def _beamforming_settings(settings):
+    return (
+        settings.horizontal_fov_degrees,
+        settings.vertical_fov_degrees,
+        settings.depth_m,
+        settings.center_frequency_hz,
+        settings.grid_step_fraction,
+    )
 
 
 def main():
