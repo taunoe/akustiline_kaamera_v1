@@ -1,8 +1,8 @@
 # Acoustic sensor viewer
 
 A small Tkinter application that reads the RP2350 firmware's USB CDC stream,
-shows the latest signed PCM sample and RMS level for each microphone, and
-overlays an Acoular beamforming map on a webcam image.
+shows each microphone's recent waveform, latest signed PCM sample, and RMS
+level, and overlays an Acoular beamforming map on a webcam image.
 
 ## venv
 
@@ -58,6 +58,10 @@ The serial baud setting is ignored by USB CDC. The viewer expects the 38-byte
 - **H / V offset** align the array's map with the camera: positive H moves
   right, positive V moves up.
 - **Roll** rotates the map; positive values rotate counter-clockwise.
+
+On the **Channels** tab, each microphone card plots its recent waveform over
+approximately two seconds. The line is downsampled for display; the numeric
+sample and RMS bar continue to show the latest reading and level.
 
 The overlay uses Acoular's frequency-domain delay-and-sum beamformer with the
 16 microphone positions and the latest 1024 synchronized samples. The resulting
