@@ -2,9 +2,16 @@
 
 Püsivara loeb PIO ja DMA abil paralleelselt kaheksat I2S-andmeliini. RP2350
 genereerib SCK signaali GP8-l ja WS signaali GP9-l; SD1–SD8 on ühendatud
-GPIO-dega GP0–GP7. Salvestussagedus on 48 kHz. Iga kolme järjestikuse
-sämpli keskmistamisel saadakse 16 kHz signed 16-bit PCM, mis saadetakse USB
-CDC kaudu arvutisse.
+GPIO-dega GP0–GP7. Salvestussagedus on 48 kHz. 47-tapiline madalpääsfilter
+eemaldab enne sageduse vähendamist osa Nyquisti sagedusest kõrgemast mürast;
+seejärel väljastatakse 16 kHz signed 16-bit PCM.
+
+DMA kirjutab vaheldumisi kahte plokki. Põhituum dekodeerib mikrofonid ja
+filtreerib heli, teine tuum saadab USB CDC kaudu kümne kaadri kaupa pakette.
+Kui töötlemine või USB väljund jääb sisendist maha, jäetakse vanad andmed
+vahele ning kaadri järjekorranumber hüppab. Arvutiprogrammi `Missing` loendur
+näitab seega kaadrite kadumist. USB CDC ühenduse kiiruse määrab USB, mitte
+jadapordi seadistatud baud rate.
 
 ## Kompileerimine ja laadimine
 
@@ -32,4 +39,5 @@ mikrofonitabelile. M13 on ühendatud pesaga `SD6-L`.
 Järjekorranumber suureneb sagedusel 16 kHz ka siis, kui USB pole ühendatud.
 Arvutiprogramm peab avama USB jadapordi ja lugema seda binaarvoona; `AC`
 marker ja järjekorranumber võimaldavad leida kaadri alguse ning tuvastada
-kadunud kaadreid.
+kadunud kaadreid. Pärast käivitamist ja DMA-ploki vahelejätmist jätab filter
+ajutiselt väljundkaadreid saatmata, kuni selle ajalugu on taas täitunud.
